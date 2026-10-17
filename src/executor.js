@@ -203,7 +203,7 @@ async function executeCodeInternal(language, files, stdin, args = [], runTimeout
                 fs.writeFileSync(path.join(jobDir, mainFile), seedContent + '\n' + userContent);
 
                 runCmd = 'sh';
-                runArgs = ['-c', `sqlite3 -header -separator ' | ' < ${mainFile}`];
+                runArgs = ['-c', `sqlite3 -json < ${mainFile}`];
             }
         }
 
