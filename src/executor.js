@@ -79,8 +79,19 @@ function runProcessWithLimit(jobDir, cmd, cmdArgs, timeout, stage, stdin = '', m
         const child = spawn(cmd, cmdArgs, {
             cwd: jobDir,
             env: { ...process.env },
-            timeout
+            detached: true
         });
+
+        // The job runs in its own process group, so this also stops anything it started.
+        // Stopping only the child would leave the rest running and this job never ending.
+        const stopJob = () => {
+            try {
+                process.kill(-child.pid, 'SIGKILL');
+            } catch (err) {
+                child.kill('SIGKILL');
+            }
+        };
+        const timer = timeout > 0 ? setTimeout(stopJob, timeout) : null;
 
         let stdout = '';
         let stderr = '';
@@ -95,7 +106,7 @@ function runProcessWithLimit(jobDir, cmd, cmdArgs, timeout, stage, stdin = '', m
             outputBytes += buffer.length;
             if (outputBytes > maxOutputBytes) {
                 limitExceeded = true;
-                child.kill('SIGKILL');
+                stopJob();
                 return;
             }
 
@@ -111,10 +122,15 @@ function runProcessWithLimit(jobDir, cmd, cmdArgs, timeout, stage, stdin = '', m
         child.stderr.on('data', data => appendOutput(data, 'stderr'));
 
         child.on('error', err => {
+            clearTimeout(timer);
             reject(err);
         });
 
+        // A program may end without reading all its input. That must not crash the server.
+        child.stdin.on('error', () => {});
+
         child.on('close', (code, signal) => {
+            clearTimeout(timer);
             if (limitExceeded) {
                 reject(createOutputError(stage, maxOutputBytes));
                 return;
@@ -196,18 +212,19 @@ async function executeCodeInternal(language, files, stdin, args = [], runTimeout
                 runCmd = 'node';
                 runArgs = [mainFile];
             } else if (language === 'sql' || runtimes.find(r => r.language === 'sql').aliases.includes(language)) {
-                const seedContent = fs.readFileSync(path.join(__dirname, 'seed.sql'), 'utf8');
                 let userContent = fs.readFileSync(path.join(jobDir, mainFile), 'utf8');
                 userContent = userContent.replace(/SHOW\s+TABLES\s*;?/gi, '.tables');
                 userContent = userContent.replace(/DESCRIBE\s+(\w+)\s*;?/gi, '.schema $1');
-                fs.writeFileSync(path.join(jobDir, mainFile), seedContent + '\n' + userContent);
 
-                runCmd = 'sh';
-                runArgs = ['-c', `sqlite3 -json < ${mainFile}`];
+                // The sample tables are loaded first, on their own, so that the line numbers
+                // in error messages are the user's. The user's SQL is the program's input.
+                runCmd = 'sqlite3';
+                runArgs = ['-json', '-init', path.join(__dirname, 'seed.sql')];
+                stdin = userContent;
             }
         }
 
-        if (runCmd !== 'sh') {
+        if (runCmd !== 'sqlite3') {
             runArgs.push(...args);
         }
 

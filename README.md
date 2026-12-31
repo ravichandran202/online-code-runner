@@ -223,11 +223,26 @@ curl -X POST http://localhost:2000/api/v1/ncs/execute \
 }'
 ```
 
+### SQL Sample Tables
+Every SQL run starts with the tables in `src/seed.sql`, in a new in-memory database:
+
+| Set | Tables |
+| :--- | :--- |
+| Main | `Departments`, `Employees`, `Teams`, `Players`, `Matches`, `Books`, `Members`, `Loans`, `Movies`, `Theaters`, `Showtimes`, `Bookings` |
+| `college` | `Branches`, `Students`, `Courses`, `Enrolments` |
+| `shop` | `Customers`, `Products`, `Orders`, `OrderItems`, `Staff`, `Shifts` |
+| `bank` | `Accounts`, `Transactions` |
+
+-   Queries can use the plain name of any table: `SELECT * FROM Students;`
+-   `college`, `shop` and `bank` are attached databases, so users can still create their own `Students` or `Orders` table. Add new sets the same way. A new table in the main set would break every user script that creates a table with that name.
+-   Views, indexes and triggers on an attached set need its name: `CREATE VIEW shop.CheapProducts AS SELECT * FROM Products WHERE price < 100;`
+-   Start with `.open :memory:` to get an empty database.
+
 ### Understanding Signals & Timeouts
 The `signal` field in the response indicates if the process was terminated forcibly.
 
 -   **`null`**: The process finished normally.
--   **`SIGTERM`**: The process was killed, usually because it exceeded the `run_timeout`.
+-   **`SIGKILL`**: The program, and anything it started, was stopped because it exceeded the `run_timeout`.
 -   **`SIGSEGV`**: Segmentation fault (typically memory access violation in C/C++).
 
 **Example: Handling Timeouts**
@@ -236,7 +251,7 @@ If you set `"run_timeout": 2000` (2s) and your code sleeps for 5s, the response 
 {
   "run": {
     "stdout": "...",
-    "signal": "SIGTERM",
+    "signal": "SIGKILL",
     "result": "..."
   }
 }
@@ -244,8 +259,8 @@ If you set `"run_timeout": 2000` (2s) and your code sleeps for 5s, the response 
 
 ## Testing
 
-Run the compliance test script to verify all features:
+Test the executor, including timeouts and the SQL sample tables (needs `sqlite3`, `python3` and `node`, but not the server):
 
 ```bash
-node test_ncs_compliance.js
+node test/executor_test.js
 ```
